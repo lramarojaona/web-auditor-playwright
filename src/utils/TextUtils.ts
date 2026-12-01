@@ -96,4 +96,32 @@ export class TextUtils {
 
         return Object.keys(headers).length > 0 ? headers : undefined;
     }
+
+    /**
+     * Parses SITEMAP_URLS (comma-separated, absolute or relative to the start URL).
+     * Falls back to `<origin>/sitemap.xml` when the list is empty.
+     */
+    static parseSitemapSeedUrls(env: string | undefined, startUrl: string): string[] {
+        const values = (env ?? "")
+            .split(",")
+            .map((value) => value.trim())
+            .filter(Boolean);
+        const candidates = values.length > 0 ? values : ["/sitemap.xml"];
+        const urls = new Set<string>();
+
+        for (const candidate of candidates) {
+            let parsed: URL;
+            try {
+                parsed = new URL(candidate, startUrl);
+            } catch {
+                throw new Error(`Invalid SITEMAP_URLS entry: ${candidate}`);
+            }
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                throw new Error(`Invalid SITEMAP_URLS entry: ${candidate}`);
+            }
+            urls.add(parsed.href);
+        }
+
+        return [...urls];
+    }
 }

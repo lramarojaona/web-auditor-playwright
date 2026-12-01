@@ -17,11 +17,31 @@ type SitemapState = {
     reportedMissingPages: string[];
     enqueuedSitemaps: string[];
     hasParsedUrlset: boolean;
+    /** Number of sitemap-declared URLs submitted to the crawler (seed mode only). */
+    seededUrlCount?: number;
+    /** True once SITEMAP_MAX_URLS_REACHED has been reported. */
+    maxUrlsReported?: boolean;
+};
+
+export type SitemapPluginOptions = {
+    /** Enqueue URLs declared in parsed sitemaps (SITEMAP_SEED). Default: false. */
+    enqueueDeclaredUrls?: boolean;
+    /** Maximum number of sitemap-declared URLs to enqueue (SITEMAP_MAX_URLS). */
+    maxSeedUrls?: number;
 };
 
 export class SitemapPlugin extends BasePlugin implements IPlugin {
     name = "sitemap";
     phases: PluginPhase[] = ["process", "download"];
+
+    private readonly enqueueDeclaredUrls: boolean;
+    private readonly maxSeedUrls: number;
+
+    constructor(options: SitemapPluginOptions = {}) {
+        super();
+        this.enqueueDeclaredUrls = options.enqueueDeclaredUrls ?? false;
+        this.maxSeedUrls = Math.max(0, options.maxSeedUrls ?? 10000);
+    }
 
     applies(ctx: ResourceContext): boolean {
         return this.isSameOrigin(ctx, ctx.finalUrl ?? ctx.url);
@@ -43,14 +63,19 @@ export class SitemapPlugin extends BasePlugin implements IPlugin {
             return;
         }
 
-        const savedPath = ctx.downloaded?.savedPath;
-        if (!savedPath) {
-            return;
-        }
-
         let xml: string;
         try {
-            const raw = await fsp.readFile(savedPath);
+            const raw = await this.readSitemapBody(ctx);
+            if (!raw) {
+                this.registerWarning(
+                    ctx,
+                    "crawl",
+                    "SITEMAP_INVALID_XML",
+                    "Sitemap content is unavailable (no downloaded file and no HTTP response body).",
+                );
+                this.register(ctx);
+                return;
+            }
             xml = this.decodeSitemapBuffer(
                 raw,
                 currentUrl,
@@ -136,6 +161,7 @@ export class SitemapPlugin extends BasePlugin implements IPlugin {
                 }
 
                 state.sitemapUrls.push(absoluteUrl);
+                this.enqueueDeclaredUrl(ctx, state, absoluteUrl);
             }
 
             this.reportMissingObservedPages(ctx, state);
@@ -163,11 +189,59 @@ export class SitemapPlugin extends BasePlugin implements IPlugin {
                 ctx.crawler.enqueueUrl({
                     url: absoluteUrl,
                     source: this.name,
+                    // In seed mode, child sitemaps are containers: keep the parent depth so
+                    // declared pages are crawled as depth-0 seeds regardless of index nesting.
+                    ...(this.enqueueDeclaredUrls ? { depth: ctx.depth } : {}),
                 });
             }
         }
 
         this.register(ctx);
+    }
+
+    private enqueueDeclaredUrl(ctx: ResourceContext, state: SitemapState, url: string): void {
+        if (!this.enqueueDeclaredUrls) {
+            return;
+        }
+
+        const count = state.seededUrlCount ?? 0;
+        if (count >= this.maxSeedUrls) {
+            if (!state.maxUrlsReported) {
+                state.maxUrlsReported = true;
+                this.registerInfo(
+                    ctx,
+                    "crawl",
+                    "SITEMAP_MAX_URLS_REACHED",
+                    `Sitemap seeding stopped after ${this.maxSeedUrls} URLs (SITEMAP_MAX_URLS).`,
+                    { maxUrls: this.maxSeedUrls },
+                );
+            }
+            return;
+        }
+
+        state.seededUrlCount = count + 1;
+        ctx.crawler.enqueueUrl({
+            url,
+            source: this.name,
+            depth: ctx.depth,
+        });
+    }
+
+    /**
+     * Reads the sitemap payload from the downloader artifact when available, otherwise from
+     * the navigation response so parsing still works when the `downloader` plugin is disabled.
+     */
+    private async readSitemapBody(ctx: ResourceContext): Promise<Buffer | null> {
+        const savedPath = ctx.downloaded?.savedPath;
+        if (savedPath) {
+            return fsp.readFile(savedPath);
+        }
+
+        if (ctx.response && this.isSuccessfulPage(ctx)) {
+            return ctx.response.body();
+        }
+
+        return null;
     }
 
     private decodeSitemapBuffer(buffer: Buffer, url: string, mime: string | null): string {

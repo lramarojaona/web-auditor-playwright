@@ -79,6 +79,10 @@ export type CrawlOptions = {
     reportDir: string;
     resumeRunId?: number;
     blockNofollow?: boolean;
+    /** Sitemap URLs enqueued at depth 0 when a new run starts (SITEMAP_SEED). */
+    sitemapSeedUrls?: string[];
+    /** When true, only the start URL, sitemap files and sitemap-declared URLs are crawled. */
+    sitemapOnly?: boolean;
 };
 
 export type DownloadArtifact = {
@@ -186,7 +190,8 @@ export type UrlRejectionReason =
     | "blocked_by_blocklist"
     | "stop_requested"
     | "max_pages_reached"
-    | "nofollow_blocked";
+    | "nofollow_blocked"
+    | "sitemap_only";
 
 export type FindingCode =
     // Content / SEO / HTML
@@ -257,6 +262,7 @@ export type FindingCode =
     | "SITEMAP_INVALID_URL"
     | "SITEMAP_DUPLICATE_URL"
     | "SITEMAP_PAGE_MISSING_FROM_SITEMAP"
+    | "SITEMAP_MAX_URLS_REACHED"
     | "SOFT_404_DETECTED"
     | "SOFT_500_DETECTED"
     // Content extraction

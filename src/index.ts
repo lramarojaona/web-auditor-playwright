@@ -196,6 +196,17 @@ async function main() {
         throw new Error("Invalid REPORT_MAX_ISSUES: " + reportMaxIssues);
     }
     const webUiHost = process.env.WEB_UI_HOST ?? "127.0.0.1";
+    const startUrl = process.env.START_URL || "https://example.org";
+    const sitemapOnly = (process.env.SITEMAP_ONLY ?? "false") === "true";
+    const sitemapSeed = sitemapOnly || (process.env.SITEMAP_SEED ?? "false") === "true";
+    const sitemapMaxUrlsValue = process.env.SITEMAP_MAX_URLS ?? "10000";
+    const sitemapMaxUrls = Number(sitemapMaxUrlsValue);
+    if (!Number.isInteger(sitemapMaxUrls) || sitemapMaxUrls < 0) {
+        throw new Error("Invalid SITEMAP_MAX_URLS: " + sitemapMaxUrlsValue);
+    }
+    const sitemapSeedUrls = sitemapSeed
+        ? TextUtils.parseSitemapSeedUrls(process.env.SITEMAP_URLS, startUrl)
+        : [];
     const findingCodesBlocklist = (process.env.FINDING_CODES_BLOCKLIST ?? "")
         .split(",")
         .map((tag) => tag.trim())
@@ -302,7 +313,9 @@ async function main() {
             }),
         )
         .register(new ArchivePlugin())
-        .register(new SitemapPlugin())
+        .register(
+            new SitemapPlugin({ enqueueDeclaredUrls: sitemapSeed, maxSeedUrls: sitemapMaxUrls }),
+        )
         .register(
             new ImageMetadataPlugin({
                 maxFileSizeBytes: Number(
@@ -413,7 +426,7 @@ async function main() {
     const outputFormat = process.env.OUTPUT_FORMAT ?? "table";
     const engine = new CrawlerEngine(
         {
-            startUrl: process.env.START_URL || "https://example.org",
+            startUrl,
             allowedHosts: allowedOrigins,
             ignoreHttpsError: (process.env.IGNORE_HTTPS_ERRORS ?? "false") === "true",
             maxPages: Number(process.env.MAX_PAGES ?? 50),
@@ -430,6 +443,8 @@ async function main() {
             reportDir: path.join(reportOutputDir, websiteId),
             resumeRunId,
             blockNofollow: (process.env.BLOCK_NOFOLLOW ?? "false") === "true",
+            sitemapSeedUrls,
+            sitemapOnly,
         },
         registry,
     );

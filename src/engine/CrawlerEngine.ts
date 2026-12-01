@@ -27,6 +27,22 @@ import {
 
 type UrlDecision = { allowed: true } | { allowed: false; reason: UrlRejectionReason };
 
+export const SITEMAP_SEED_SOURCE = "engine:sitemap-seed";
+
+const SITEMAP_ONLY_ALLOWED_SOURCES: ReadonlySet<string> = new Set([
+    "engine:start",
+    SITEMAP_SEED_SOURCE,
+    "sitemap",
+]);
+
+/**
+ * In SITEMAP_ONLY mode, only URLs enqueued by the engine itself (start URL, sitemap seeds)
+ * or by the sitemap plugin (child sitemaps and declared URLs) are accepted.
+ */
+export function isAllowedInSitemapOnlyMode(source: string | undefined): boolean {
+    return typeof source === "string" && SITEMAP_ONLY_ALLOWED_SOURCES.has(source);
+}
+
 export class CrawlerEngine {
     private readonly rateLimiter: RateLimiter;
     private stopRequested = false;
@@ -107,6 +123,19 @@ export class CrawlerEngine {
                 state,
                 allowedHosts,
             );
+            for (const sitemapUrl of this.opts.sitemapSeedUrls ?? []) {
+                const result = this.enqueueUrl(
+                    { url: sitemapUrl, depth: 0, source: SITEMAP_SEED_SOURCE },
+                    runId,
+                    state,
+                    allowedHosts,
+                );
+                if (!result.accepted && result.reason !== "already_seen") {
+                    console.warn(
+                        `Sitemap seed not enqueued: ${sitemapUrl} (${result.reason ?? "unknown"})`,
+                    );
+                }
+            }
         }
 
         this.currentRunId = runId;
@@ -396,6 +425,14 @@ export class CrawlerEngine {
                 accepted: false,
                 normalizedUrl,
                 reason: "nofollow_blocked",
+            };
+        }
+
+        if (this.opts.sitemapOnly && !isAllowedInSitemapOnlyMode(request.source)) {
+            return {
+                accepted: false,
+                normalizedUrl,
+                reason: "sitemap_only",
             };
         }
 
