@@ -37,6 +37,18 @@ async function writeRedirectHtml(destPath: string, targetPath: string) {
     await fs.writeFile(destPath, redirectHtml, "utf8");
 }
 
+// --- Helper: Asset path exclusion (include paths take precedence over exclude paths) ---
+export function isAssetPathExcluded(
+    assetRelPath: string,
+    excludePaths: string[],
+    includePaths: string[] = [],
+): boolean {
+    const normalize = (s: string) => s.replace(/^\/+/, "");
+    const relPath = normalize(assetRelPath);
+    if (includePaths.some((sub) => relPath.includes(normalize(sub)))) return false;
+    return excludePaths.some((sub) => relPath.includes(normalize(sub)));
+}
+
 // -------- MAIN PLUGIN --------
 export class ArchivePlugin extends BasePlugin {
     name = "archive";
@@ -56,6 +68,10 @@ export class ArchivePlugin extends BasePlugin {
     private storeLocalAssets: boolean =
         process.env.ARCHIVE_STORE_LOCAL_ASSETS !== "false";
     private excludePaths: string[] = (process.env.ARCHIVE_EXCLUDE_ASSETS_PATHS || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    private includePaths: string[] = (process.env.ARCHIVE_INCLUDE_ASSETS_PATHS || "")
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
@@ -231,7 +247,9 @@ export class ArchivePlugin extends BasePlugin {
                 if (!assetRelPath || assetRelPath.endsWith("/")) {
                     continue;
                 }
-                if (this.excludePaths.some((sub) => assetRelPath.includes(sub))) continue;
+                if (isAssetPathExcluded(assetRelPath, this.excludePaths, this.includePaths)) {
+                    continue;
+                }
                 const ext = path.extname(assetRelPath).replace(".", "").toLowerCase() || "noext";
                 if (this.excludeExtensions.includes(ext)) continue;
                 const destPath = path.join(this.outputDir, assetRelPath);
